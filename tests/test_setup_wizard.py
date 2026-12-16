@@ -59,6 +59,7 @@ class SetupWizardTests(unittest.TestCase):
                     'style_id': 1,
                     'speed': 1.0,
                     'coeiroink_credit': 'COEIROINK:テスト話者',
+                    'extra_credit': '協力: テスト観光協会',
                 })
 
             fac = json.loads((root / 'facilities' / 'museum01' / 'facility.json').read_text(encoding='utf-8'))
@@ -73,6 +74,7 @@ class SetupWizardTests(unittest.TestCase):
             self.assertEqual(cfg['mmd']['model_path'], 'assets/mmd/uka/MS_Uka.pmd')
             self.assertEqual(cfg['mmd']['idle_motion'], 'assets/mmd/uka/motion/stand.vmd')
             self.assertIn('CG-CA Uka', cfg['mmd']['credit'])
+            self.assertEqual(cfg['ui']['extra_credit'], '協力: テスト観光協会')
             self.assertIn('GEMINI_API_KEY=test-key-1234567890', env_text)
             self.assertIn('MODEL_ADD|guide|assets/mmd/uka/MS_Uka.pmd', fst_text)
 

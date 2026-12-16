@@ -196,7 +196,9 @@ def apply_setup(data):
         thinking = model_dir / 'motion' / '16_thinking.vmd'
         mmd_cfg['idle_motion'] = idle.relative_to(ROOT).as_posix() if idle.is_file() else ''
         mmd_cfg['thinking_motion'] = thinking.relative_to(ROOT).as_posix() if thinking.is_file() else ''
-        if model_rel.startswith('assets/mmd/uka/'):
+        if data.get('mmd_credit') is not None and str(data.get('mmd_credit')).strip():
+            mmd_cfg['credit'] = str(data['mmd_credit']).strip()
+        elif model_rel.startswith('assets/mmd/uka/'):
             mmd_cfg['credit'] = 'CG-CA Uka (c) 2023-2024 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)'
         elif model_rel.startswith('assets/mmd/gene/'):
             mmd_cfg['credit'] = 'CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)'
@@ -214,6 +216,10 @@ def apply_setup(data):
 
     log_cfg = config.setdefault('logging', {})
     log_cfg['save_conversation'] = bool(data.get('save_conversation', True))
+
+    ui_cfg = config.setdefault('ui', {})
+    if 'extra_credit' in data:
+        ui_cfg['extra_credit'] = str(data.get('extra_credit') or '').strip()
 
     config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     app.sync_mmd_files(config)
@@ -298,7 +304,9 @@ class SetupWizard(tk.Tk):
 
         self.var_mmd_enabled = tk.BooleanVar(value=bool(mmd_cfg.get('enabled', False)))
         self.var_mmd_model = tk.StringVar(value=mmd_cfg.get('model_path', 'assets/mmd/gene/Gene.pmd'))
+        self.var_mmd_credit = tk.StringVar(value=mmd_cfg.get('credit', ''))
         self.var_mmd_window_size = tk.StringVar(value=str(mmd_cfg.get('window_size', '900,720')))
+        self.var_extra_credit = tk.StringVar(value=self.cfg.get('ui', {}).get('extra_credit', ''))
         self.var_coeiro_url = tk.StringVar(value=coeiro_cfg.get('url', 'http://127.0.0.1:50032'))
         self.var_speaker_uuid = tk.StringVar(value=coeiro_cfg.get('speaker_uuid', ''))
         self.var_style_id = tk.StringVar(value=str(coeiro_cfg.get('style_id', 0)))
@@ -680,54 +688,62 @@ class SetupWizard(tk.Tk):
 
         ttk.Label(frame, text='MMDキャラクターモデル').grid(row=1, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
         models = app.list_mmd_models()
-        ttk.Combobox(frame, textvariable=self.var_mmd_model, values=models, state='readonly').grid(
-            row=1, column=1, columnspan=2, sticky='ew', pady=(4, 0)
-        )
+        mmd_combo = ttk.Combobox(frame, textvariable=self.var_mmd_model, values=models, state='readonly')
+        mmd_combo.grid(row=1, column=1, columnspan=2, sticky='ew', pady=(4, 0))
+        mmd_combo.bind('<<ComboboxSelected>>', self._on_mmd_model_selected)
         self._hint(frame, '例: assets/mmd/gene/Gene.pmd または assets/mmd/uka/MS_Uka.pmd', 2, columnspan=2)
 
-        ttk.Label(frame, text='COEIROINK URL').grid(row=3, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
-        ttk.Entry(frame, textvariable=self.var_coeiro_url).grid(row=3, column=1, sticky='ew', pady=(4, 0))
-        ttk.Button(frame, text='起動中COEIROINKから話者取得', command=self._fetch_speakers).grid(
-            row=3, column=2, padx=(8, 0), pady=(4, 0)
-        )
-        self._hint(frame, '例: http://127.0.0.1:50032', 4, columnspan=2)
+        ttk.Label(frame, text='3Dモデル クレジット表記').grid(row=3, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_mmd_credit).grid(row=3, column=1, columnspan=2, sticky='ew', pady=(4, 0))
+        self._hint(frame, 'ブラウザ画面の下部に表示されます（独自モデル時は規約に合わせて変更）', 4, columnspan=2)
 
-        ttk.Label(frame, text='話者プリセット選択').grid(row=5, column=0, sticky='w', pady=6, padx=(0, 10))
+        ttk.Label(frame, text='COEIROINK URL').grid(row=5, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_coeiro_url).grid(row=5, column=1, sticky='ew', pady=(4, 0))
+        ttk.Button(frame, text='起動中COEIROINKから話者取得', command=self._fetch_speakers).grid(
+            row=5, column=2, padx=(8, 0), pady=(4, 0)
+        )
+        self._hint(frame, '例: http://127.0.0.1:50032', 6, columnspan=2)
+
+        ttk.Label(frame, text='話者プリセット選択').grid(row=7, column=0, sticky='w', pady=6, padx=(0, 10))
         self.speaker_combo = ttk.Combobox(frame, state='readonly')
-        self.speaker_combo.grid(row=5, column=1, columnspan=2, sticky='ew', pady=6)
+        self.speaker_combo.grid(row=7, column=1, columnspan=2, sticky='ew', pady=6)
         self.speaker_combo.bind('<<ComboboxSelected>>', self._on_speaker_selected)
 
-        ttk.Label(frame, text='話者UUID (speaker_uuid)').grid(row=6, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
-        ttk.Entry(frame, textvariable=self.var_speaker_uuid).grid(row=6, column=1, columnspan=2, sticky='ew', pady=(4, 0))
-        self._hint(frame, '例: 3c37646f-3881-5374-2a83-149267990abc（つくよみちゃん）', 7, columnspan=2)
+        ttk.Label(frame, text='話者UUID (speaker_uuid)').grid(row=8, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_speaker_uuid).grid(row=8, column=1, columnspan=2, sticky='ew', pady=(4, 0))
+        self._hint(frame, '例: 3c37646f-3881-5374-2a83-149267990abc（つくよみちゃん）', 9, columnspan=2)
 
-        ttk.Label(frame, text='スタイルID / 話速').grid(row=8, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Label(frame, text='スタイルID / 話速').grid(row=10, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
         sub = ttk.Frame(frame)
-        sub.grid(row=8, column=1, columnspan=2, sticky='w', pady=(4, 0))
+        sub.grid(row=10, column=1, columnspan=2, sticky='w', pady=(4, 0))
         ttk.Entry(sub, textvariable=self.var_style_id, width=8).pack(side='left')
         ttk.Label(sub, text='話速:').pack(side='left', padx=(12, 4))
         ttk.Entry(sub, textvariable=self.var_speed, width=8).pack(side='left')
-        self._hint(frame, '例: スタイルID 0 / 話速 1.1', 9, columnspan=2)
+        self._hint(frame, '例: スタイルID 0 / 話速 1.1', 11, columnspan=2)
 
-        ttk.Label(frame, text='音声クレジット表記').grid(row=10, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
-        ttk.Entry(frame, textvariable=self.var_coeiro_credit).grid(row=10, column=1, columnspan=2, sticky='ew', pady=(4, 0))
-        self._hint(frame, '例: COEIROINK:つくよみちゃん', 11, columnspan=2)
+        ttk.Label(frame, text='音声クレジット表記').grid(row=12, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_coeiro_credit).grid(row=12, column=1, columnspan=2, sticky='ew', pady=(4, 0))
+        self._hint(frame, '例: COEIROINK:つくよみちゃん', 13, columnspan=2)
 
-        ttk.Label(frame, text='COEIROINKv2.exe').grid(row=12, column=0, sticky='w', pady=6, padx=(0, 10))
-        ttk.Entry(frame, textvariable=self.var_coeiro_exe).grid(row=12, column=1, sticky='ew', pady=6)
+        ttk.Label(frame, text='追加クレジット表記').grid(row=14, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_extra_credit).grid(row=14, column=1, columnspan=2, sticky='ew', pady=(4, 0))
+        self._hint(frame, '任意（空欄可）。制作団体・利用素材などの表記をブラウザ画面の下部に追加表示', 15, columnspan=2)
+
+        ttk.Label(frame, text='COEIROINKv2.exe').grid(row=16, column=0, sticky='w', pady=6, padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_coeiro_exe).grid(row=16, column=1, sticky='ew', pady=6)
         ttk.Button(frame, text='参照', command=lambda: self._browse_exe(self.var_coeiro_exe, 'COEIROINKv2.exe')).grid(
-            row=12, column=2, padx=(8, 0), pady=6
+            row=16, column=2, padx=(8, 0), pady=6
         )
 
-        ttk.Label(frame, text='MMDAgent-EX.exe').grid(row=13, column=0, sticky='w', pady=6, padx=(0, 10))
-        ttk.Entry(frame, textvariable=self.var_mmd_exe).grid(row=13, column=1, sticky='ew', pady=6)
+        ttk.Label(frame, text='MMDAgent-EX.exe').grid(row=17, column=0, sticky='w', pady=6, padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_mmd_exe).grid(row=17, column=1, sticky='ew', pady=6)
         ttk.Button(frame, text='参照', command=lambda: self._browse_exe(self.var_mmd_exe, 'MMDAgent-EX.exe')).grid(
-            row=13, column=2, padx=(8, 0), pady=6
+            row=17, column=2, padx=(8, 0), pady=6
         )
 
-        ttk.Label(frame, text='MMDウィンドウサイズ').grid(row=14, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
-        ttk.Entry(frame, textvariable=self.var_mmd_window_size, width=16).grid(row=14, column=1, sticky='w', pady=(4, 0))
-        self._hint(frame, '例: 900,720（幅,高さ）', 15, columnspan=2)
+        ttk.Label(frame, text='MMDウィンドウサイズ').grid(row=18, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_mmd_window_size, width=16).grid(row=18, column=1, sticky='w', pady=(4, 0))
+        self._hint(frame, '例: 900,720（幅,高さ）', 19, columnspan=2)
 
     def _fetch_gemini_models(self):
         key = self.var_gemini_key.get().strip() or credentials.get_key('gemini')
@@ -811,6 +827,13 @@ class SetupWizard(tk.Tk):
             self._on_speaker_selected()
             messagebox.showinfo('取得完了', f'{len(labels)}件の話者スタイルを取得しました。', parent=self)
 
+    def _on_mmd_model_selected(self, _event=None):
+        model_rel = self.var_mmd_model.get()
+        if model_rel.startswith('assets/mmd/uka/'):
+            self.var_mmd_credit.set('CG-CA Uka (c) 2023-2024 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)')
+        elif model_rel.startswith('assets/mmd/gene/'):
+            self.var_mmd_credit.set('CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)')
+
     def _on_speaker_selected(self, _event=None):
         idx = self.speaker_combo.current()
         if 0 <= idx < len(self.speaker_choices):
@@ -850,7 +873,9 @@ class SetupWizard(tk.Tk):
             'ekispert_key': self.var_ekispert_key.get(),
             'mmd_enabled': self.var_mmd_enabled.get(),
             'mmd_model_path': self.var_mmd_model.get(),
+            'mmd_credit': self.var_mmd_credit.get(),
             'mmd_window_size': self.var_mmd_window_size.get(),
+            'extra_credit': self.var_extra_credit.get(),
             'coeiroink_url': self.var_coeiro_url.get(),
             'speaker_uuid': self.var_speaker_uuid.get(),
             'style_id': self.var_style_id.get(),

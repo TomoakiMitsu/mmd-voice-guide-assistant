@@ -32,5 +32,8 @@
   },
   "logging": {
     "save_conversation": true
+  },
+  "ui": {
+    "extra_credit": ""
   }
 }

@@ -622,6 +622,7 @@ class Handler(BaseHTTPRequestHandler):
                 'mmd_model_path': cfg['mmd'].get('model_path', ''),
                 'mmd_credit': cfg['mmd'].get('credit', ''),
                 'coeiroink_credit': cfg['coeiroink'].get('credit', ''),
+                'extra_credit': cfg.get('ui', {}).get('extra_credit', ''),
                 'key_configured': bool(key_source('gemini')),
                 'key_source': key_source('gemini'),
                 'facility_id': cfg['facility'],
