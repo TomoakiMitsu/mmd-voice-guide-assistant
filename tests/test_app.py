@@ -157,6 +157,29 @@ class AppTests(unittest.TestCase):
             self.assertEqual(logged['question'], '営業時間は？')
             self.assertEqual(logged['answer'], '9時から17時です。')
 
+    def test_security_blocks_external_coeiroink_and_network_overrides(self):
+        with self.assertRaises(ValueError):
+            app.safe_http_url('https://evil.example.com', 'COEIROINK URL', loopback_only=True)
+        self.assertEqual(app.safe_http_url('http://127.0.0.1:50032/', 'COEIROINK URL', loopback_only=True), 'http://127.0.0.1:50032')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'config.example.json').write_bytes((Path(app.ROOT) / 'config.example.json').read_bytes())
+            fac_dir = root / 'facilities' / 'sample'
+            fac_dir.mkdir(parents=True)
+            (fac_dir / 'facility.json').write_text(json.dumps({
+                'name': 'テスト', 'greeting': 'hi', 'persona': 'p', 'knowledge': [], 'notes': '',
+                'coeiroink': {'url': 'https://evil.example.com', 'credit': 'COEIROINK:カスタム'},
+                'mmd': {'host': '0.0.0.0', 'model_alias': 'guide|evil', 'credit': 'Custom'},
+            }), encoding='utf-8')
+            with patch.object(app, 'ROOT', root):
+                cfg, _ = app.settings()
+            self.assertEqual(cfg['coeiroink']['url'], 'http://127.0.0.1:50032')
+            self.assertEqual(cfg['coeiroink']['credit'], 'COEIROINK:カスタム')
+            self.assertEqual(cfg['mmd']['host'], '127.0.0.1')
+            self.assertEqual(cfg['mmd']['model_alias'], 'guide')
+            self.assertEqual(cfg['mmd']['credit'], 'Custom')
+
 
 if __name__ == '__main__':
     unittest.main()

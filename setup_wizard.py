@@ -204,7 +204,7 @@ def apply_setup(data):
             mmd_cfg['credit'] = 'CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)'
 
     coeiro_cfg = config.setdefault('coeiroink', {})
-    coeiro_cfg['url'] = app.safe_http_url(data.get('coeiroink_url') or 'http://127.0.0.1:50032', 'COEIROINK URL')
+    coeiro_cfg['url'] = app.safe_http_url(data.get('coeiroink_url') or 'http://127.0.0.1:50032', 'COEIROINK URL', loopback_only=True)
     coeiro_cfg['speaker_uuid'] = (data.get('speaker_uuid') or coeiro_cfg.get('speaker_uuid', '')).strip()
     try:
         coeiro_cfg['style_id'] = int(data.get('style_id', coeiro_cfg.get('style_id', 0)))
@@ -234,7 +234,10 @@ def apply_setup(data):
         if ekispert_key:
             env_values['EKISPERT_API_KEY'] = credentials.validate_key(ekispert_key)
         lines = [f'{k}={v}' for k, v in env_values.items()]
-        (ROOT / '.env').write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
+        env_path = ROOT / '.env'
+        env_path.write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
+        if os.name != 'nt':
+            os.chmod(env_path, 0o600)
     else:
         if gemini_key:
             credentials.save_key(gemini_key, 'gemini')
@@ -464,7 +467,12 @@ class SetupWizard(tk.Tk):
 
     def _load_doc_content(self, filename):
         fid = self.var_facility_id.get().strip()
-        path = ROOT / 'facilities' / fid / 'docs' / filename
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+', fid):
+            return
+        docs_dir = (ROOT / 'facilities' / fid / 'docs').resolve()
+        path = (docs_dir / filename).resolve()
+        if not path.is_relative_to(docs_dir):
+            return
         self.var_doc_filename.set(filename)
         self.doc_editor.delete('1.0', tk.END)
         if path.is_file():
@@ -611,6 +619,9 @@ class SetupWizard(tk.Tk):
 
     def _test_dictionary(self):
         fid = self.var_facility_id.get().strip()
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+', fid):
+            messagebox.showerror('エラー', '施設IDは英数字・ハイフン・アンダースコアで指定してください。', parent=self)
+            return
         csv_path = ROOT / 'facilities' / fid / 'reading_dictionary.csv'
         try:
             out = apply_readings(self.var_dict_test_in.get(), csv_path)

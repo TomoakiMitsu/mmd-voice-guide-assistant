@@ -169,10 +169,25 @@ def settings():
                 documents.append({'file': path.name, 'text': content})
     facility['documents'] = documents
 
-    for section in ('gemini', 'external_apis', 'mmd', 'coeiroink'):
+    allowed_overrides = {
+        'gemini': {'model', 'max_output_tokens', 'enable_google_search'},
+        'external_apis': {'weather_enabled', 'transit_enabled', 'transit_plan'},
+        'mmd': {'enabled', 'model_path', 'idle_motion', 'thinking_motion', 'window_size', 'credit'},
+        'coeiroink': {'speaker_uuid', 'style_id', 'speed', 'credit'},
+    }
+    for section, keys in allowed_overrides.items():
         config.setdefault(section, {})
         if isinstance(facility.get(section), dict):
-            config[section].update(facility[section])
+            for key in keys:
+                if key in facility[section]:
+                    config[section][key] = facility[section][key]
+
+    mmd_alias = str(config['mmd'].get('model_alias', 'guide'))
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', mmd_alias):
+        raise ValueError('mmd.model_alias は英数字・ハイフン・アンダースコアで指定してください')
+    mmd_host = str(config['mmd'].get('host', '127.0.0.1')).strip()
+    if mmd_host not in ('127.0.0.1', 'localhost', '::1'):
+        raise ValueError('mmd.host はローカル接続（127.0.0.1 / localhost）のみ指定できます')
 
     facility['_transit_plan'] = config['external_apis'].get('transit_plan', 'free')
     return config, facility
@@ -435,16 +450,18 @@ def grounded_lookup(config, query, emit):
             'sources': sources}
 
 
-def safe_http_url(url, name='URL'):
+def safe_http_url(url, name='URL', loopback_only=False):
     parsed = urlsplit(str(url or '').strip())
     if parsed.scheme not in ('http', 'https') or not parsed.netloc:
         raise ValueError(f'{name}は http:// または https:// で指定してください')
+    if loopback_only and (parsed.hostname or '').lower() not in ('127.0.0.1', 'localhost', '::1'):
+        raise ValueError(f'{name}はローカルアドレス（127.0.0.1 / localhost）のみ指定できます')
     return str(url).strip().rstrip('/')
 
 
 def synthesize(config, text):
     cfg = config['coeiroink']
-    base_url = safe_http_url(cfg['url'], 'COEIROINK URL')
+    base_url = safe_http_url(cfg['url'], 'COEIROINK URL', loopback_only=True)
     facility_id = config.get('facility', 'sample')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', facility_id):
         raise ReadingDictionaryError('施設IDが不正です。')
@@ -581,7 +598,7 @@ def respond(question, voice, history=None, emit=lambda event: None, facility_id=
 
 
 def fetch_coeiroink_speakers(config):
-    url = safe_http_url(config['coeiroink']['url'], 'COEIROINK URL') + '/v1/speakers'
+    url = safe_http_url(config['coeiroink']['url'], 'COEIROINK URL', loopback_only=True) + '/v1/speakers'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(url, timeout=5) as response:
         speakers = json.load(response)
@@ -601,6 +618,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -634,12 +653,6 @@ class Handler(BaseHTTPRequestHandler):
                 'available_facilities': list_facilities(),
                 'available_mmd_models': list_mmd_models(),
             })
-        if self.path == '/api/voices':
-            cfg, _ = settings()
-            try:
-                return self.send(200, {'speakers': fetch_coeiroink_speakers(cfg)})
-            except (OSError, ValueError):
-                return self.send(502, {'error': 'COEIROINKから話者一覧を取得できません。COEIROINKが起動しているか確認してください。'})
         if self.path == '/api/state':
             return self.send(200, {'speaking': time.monotonic() < SPEAKING_UNTIL})
         if self.path == '/api/speech/end':
@@ -660,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {'error': 'Origin rejected'})
         if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
             return self.send(415, {'error': 'Content-Type must be application/json'})
-        if self.path not in ('/api/chat', '/api/settings', '/api/speak'):
+        if self.path not in ('/api/chat', '/api/speak'):
             return self.send(404, {'error': 'Not found'})
         if not LOCK.acquire(blocking=False):
             return self.send(409, {'error': '案内中です。少し待ってください。'})
@@ -685,48 +698,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('JSONオブジェクトを送信してください')
             if self.path == '/api/speak':
                 return self.send(200, start_speech(body.get('audio')))
-            if self.path == '/api/settings':
-                if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
-                    raise ValueError('JSONで送信してください')
-                provider = body.get('provider', 'gemini')
-                config_path = ROOT / 'config.json'
-                if not config_path.exists():
-                    config_path.write_bytes((ROOT / 'config.example.json').read_bytes())
-                config = read_json(config_path)
-                if provider == 'mmd':
-                    model_rel = safe_relpath(body.get('model_path', ''))
-                    if model_rel not in list_mmd_models():
-                        raise ValueError('選択されたMMDモデルが見つかりません')
-                    model_dir = (ROOT / model_rel).parent
-                    idle = model_dir / 'motion' / 'stand.vmd'
-                    thinking = model_dir / 'motion' / '16_thinking.vmd'
-                    mmd_cfg = config.setdefault('mmd', {})
-                    mmd_cfg['model_path'] = model_rel
-                    mmd_cfg['idle_motion'] = idle.relative_to(ROOT).as_posix() if idle.is_file() else ''
-                    mmd_cfg['thinking_motion'] = thinking.relative_to(ROOT).as_posix() if thinking.is_file() else ''
-                    if model_rel.startswith('assets/mmd/uka/'):
-                        mmd_cfg['credit'] = 'CG-CA Uka (c) 2023-2024 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)'
-                    elif model_rel.startswith('assets/mmd/gene/'):
-                        mmd_cfg['credit'] = 'CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society (CC BY 4.0)'
-                    config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                    sync_mmd_files(config)
-                    return self.send(200, {'saved': True, 'message': 'キャラクター設定を保存しました。MMDAgent-EXを再起動すると反映されます。'})
-                plan = body.get('transit_plan', 'free')
-                if provider == 'ekispert' and plan not in ('free', 'standard'):
-                    raise ValueError('駅すぱあとの利用モードが不正です')
-                if provider == 'ekispert' and not body.get('api_key'):
-                    if not get_key('ekispert'):
-                        raise ValueError('駅すぱあとのAPIキーを入力してください')
-                elif provider in ('gemini', 'ekispert'):
-                    save_key(body.get('api_key'), provider)
-                else:
-                    raise ValueError('未対応の設定プロバイダです')
-                if provider == 'gemini':
-                    config['demo_mode'] = False
-                elif provider == 'ekispert':
-                    config.setdefault('external_apis', {})['transit_plan'] = plan
-                config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                return self.send(200, {'saved': True, 'message': 'APIキーを暗号化して保存しました。接続は次の検索で確認します。'})
             question = body.get('question', '')
             if not isinstance(question, str) or not 0 < len(question.strip()) <= 2000:
                 raise ValueError('質問を1〜2000文字で入力してください')
@@ -736,6 +707,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
                 self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
                 self.send_header('Connection', 'close')
                 self.end_headers()
                 self.close_connection = True
