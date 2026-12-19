@@ -597,6 +597,15 @@ def respond(question, voice, history=None, emit=lambda event: None, facility_id=
     return result
 
 
+def voice_silence_ms(config):
+    raw = config.get('ui', {}).get('voice_silence_ms', 2500)
+    try:
+        ms = int(round(float(raw)))
+    except (TypeError, ValueError, OverflowError):
+        return 2500
+    return max(300, min(10000, ms))
+
+
 def fetch_coeiroink_speakers(config):
     url = safe_http_url(config['coeiroink']['url'], 'COEIROINK URL', loopback_only=True) + '/v1/speakers'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -642,6 +651,7 @@ class Handler(BaseHTTPRequestHandler):
                 'mmd_credit': cfg['mmd'].get('credit', ''),
                 'coeiroink_credit': cfg['coeiroink'].get('credit', ''),
                 'extra_credit': cfg.get('ui', {}).get('extra_credit', ''),
+                'voice_silence_ms': voice_silence_ms(cfg),
                 'key_configured': bool(key_source('gemini')),
                 'key_source': key_source('gemini'),
                 'facility_id': cfg['facility'],

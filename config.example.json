@@ -34,6 +34,7 @@
     "save_conversation": true
   },
   "ui": {
-    "extra_credit": ""
+    "extra_credit": "",
+    "voice_silence_ms": 2500
   }
 }

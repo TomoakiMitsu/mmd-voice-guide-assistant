@@ -60,6 +60,7 @@ class SetupWizardTests(unittest.TestCase):
                     'speed': 1.0,
                     'coeiroink_credit': 'COEIROINK:テスト話者',
                     'extra_credit': '協力: テスト観光協会',
+                    'voice_silence_seconds': '1.2',
                 })
 
             fac = json.loads((root / 'facilities' / 'museum01' / 'facility.json').read_text(encoding='utf-8'))
@@ -75,6 +76,7 @@ class SetupWizardTests(unittest.TestCase):
             self.assertEqual(cfg['mmd']['idle_motion'], 'assets/mmd/uka/motion/stand.vmd')
             self.assertIn('CG-CA Uka', cfg['mmd']['credit'])
             self.assertEqual(cfg['ui']['extra_credit'], '協力: テスト観光協会')
+            self.assertEqual(cfg['ui']['voice_silence_ms'], 1200)
             self.assertIn('GEMINI_API_KEY=test-key-1234567890', env_text)
             self.assertIn('MODEL_ADD|guide|assets/mmd/uka/MS_Uka.pmd', fst_text)
 
@@ -114,6 +116,27 @@ class SetupWizardTests(unittest.TestCase):
         with patch('urllib.request.urlopen', return_value=FakeResp()):
             models = setup_wizard.fetch_gemini_models('dummy-key-1234567890')
         self.assertEqual(models, ['gemini-3.5-flash-lite', 'gemini-2.5-pro'])
+
+    def test_apply_setup_rejects_invalid_voice_silence_seconds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'facilities' / 'sample' / 'docs').mkdir(parents=True)
+            (root / 'facilities' / 'sample' / 'facility.json').write_text(
+                json.dumps({'name': 'sample', 'greeting': 'hi', 'persona': 'p', 'knowledge': [], 'notes': ''}),
+                encoding='utf-8',
+            )
+            (root / 'config.example.json').write_bytes((Path(app.ROOT) / 'config.example.json').read_bytes())
+            base = {
+                'facility_id': 'test_01',
+                'facility_name': 'テスト施設',
+                'greeting': 'hi',
+                'persona': 'p',
+                'coeiroink_url': 'http://127.0.0.1:50032',
+            }
+            with patch.object(setup_wizard, 'ROOT', root), patch.object(app, 'ROOT', root):
+                for bad in ('0.1', '15.0', 'abc', 'nan'):
+                    with self.assertRaises(ValueError):
+                        setup_wizard.apply_setup({**base, 'voice_silence_seconds': bad})
 
 
 if __name__ == '__main__':

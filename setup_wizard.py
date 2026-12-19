@@ -220,6 +220,16 @@ def apply_setup(data):
     ui_cfg = config.setdefault('ui', {})
     if 'extra_credit' in data:
         ui_cfg['extra_credit'] = str(data.get('extra_credit') or '').strip()
+    if 'voice_silence_seconds' in data and str(data.get('voice_silence_seconds')).strip() != '':
+        try:
+            silence_sec = float(str(data.get('voice_silence_seconds')).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError('音声入力後の待機時間は 0.3〜10.0 秒の数値で指定してください。') from exc
+        if not 0.3 <= silence_sec <= 10.0:
+            raise ValueError('音声入力後の待機時間は 0.3〜10.0 秒の範囲で指定してください。')
+        ui_cfg['voice_silence_ms'] = int(round(silence_sec * 1000))
+    else:
+        ui_cfg.setdefault('voice_silence_ms', 2500)
 
     config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     app.sync_mmd_files(config)
@@ -261,8 +271,8 @@ class SetupWizard(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title('観光案内アシスタント 設定・管理ツール')
-        self.geometry('780x700')
-        self.minsize(720, 640)
+        self.geometry('780x750')
+        self.minsize(720, 690)
 
         try:
             self.cfg, self.fac = app.settings()
@@ -310,6 +320,7 @@ class SetupWizard(tk.Tk):
         self.var_mmd_credit = tk.StringVar(value=mmd_cfg.get('credit', ''))
         self.var_mmd_window_size = tk.StringVar(value=str(mmd_cfg.get('window_size', '900,720')))
         self.var_extra_credit = tk.StringVar(value=self.cfg.get('ui', {}).get('extra_credit', ''))
+        self.var_voice_silence_sec = tk.StringVar(value=f"{app.voice_silence_ms(self.cfg) / 1000:.1f}")
         self.var_coeiro_url = tk.StringVar(value=coeiro_cfg.get('url', 'http://127.0.0.1:50032'))
         self.var_speaker_uuid = tk.StringVar(value=coeiro_cfg.get('speaker_uuid', ''))
         self.var_style_id = tk.StringVar(value=str(coeiro_cfg.get('style_id', 0)))
@@ -756,6 +767,10 @@ class SetupWizard(tk.Tk):
         ttk.Entry(frame, textvariable=self.var_mmd_window_size, width=16).grid(row=18, column=1, sticky='w', pady=(4, 0))
         self._hint(frame, '例: 900,720（幅,高さ）', 19, columnspan=2)
 
+        ttk.Label(frame, text='音声入力後の待機時間（秒）').grid(row=20, column=0, sticky='w', pady=(4, 0), padx=(0, 10))
+        ttk.Entry(frame, textvariable=self.var_voice_silence_sec, width=10).grid(row=20, column=1, sticky='w', pady=(4, 0))
+        self._hint(frame, '例: 2.5（話し終えてから考え始めるまでの無音待機時間。0.3〜10.0秒）', 21, columnspan=2)
+
     def _fetch_gemini_models(self):
         key = self.var_gemini_key.get().strip() or credentials.get_key('gemini')
         try:
@@ -887,6 +902,7 @@ class SetupWizard(tk.Tk):
             'mmd_credit': self.var_mmd_credit.get(),
             'mmd_window_size': self.var_mmd_window_size.get(),
             'extra_credit': self.var_extra_credit.get(),
+            'voice_silence_seconds': self.var_voice_silence_sec.get(),
             'coeiroink_url': self.var_coeiro_url.get(),
             'speaker_uuid': self.var_speaker_uuid.get(),
             'style_id': self.var_style_id.get(),

@@ -180,6 +180,13 @@ class AppTests(unittest.TestCase):
             self.assertEqual(cfg['mmd']['model_alias'], 'guide')
             self.assertEqual(cfg['mmd']['credit'], 'Custom')
 
+    def test_voice_silence_ms_clamps_and_falls_back(self):
+        self.assertEqual(app.voice_silence_ms({}), 2500)
+        self.assertEqual(app.voice_silence_ms({'ui': {'voice_silence_ms': 1500}}), 1500)
+        self.assertEqual(app.voice_silence_ms({'ui': {'voice_silence_ms': 50}}), 300)
+        self.assertEqual(app.voice_silence_ms({'ui': {'voice_silence_ms': 99999}}), 10000)
+        self.assertEqual(app.voice_silence_ms({'ui': {'voice_silence_ms': 'invalid'}}), 2500)
+
 
 if __name__ == '__main__':
     unittest.main()
